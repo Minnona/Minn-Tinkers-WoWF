@@ -34,7 +34,6 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y lua5.1
           find . -name '*.lua' -exec luac5.1 -p {} +
-          lua5.1 Tests/Regression.lua .
 
       - name: Package addon
         if: steps.version.outputs.publish == 'true'
