@@ -27,7 +27,6 @@ local function RequestLoot()
     if requested or fallback then
         return
     end
-    requested = true
     -- Descending indices remain safe if cleared slots disappear immediately.
     for slot = GetNumLootItems(), 1, -1 do
         if not active or fallback then
@@ -36,6 +35,7 @@ local function RequestLoot()
         if GetLootSlotType(slot) ~= Enum.LootSlotType.None then
             local _, _, _, _, _, locked = GetLootSlotInfo(slot)
             if not locked then
+                requested = true
                 LootSlot(slot)
             end
         end

@@ -9,12 +9,13 @@ Extract the ZIP into `Interface/AddOns/`, keeping the folder named `Minn Tinkers
 ## Universal
 
 - **Fast autoloot** skips the loot window when Auto Loot is on.
+- **Loot roll counts** show how many players chose Need, Greed, or Pass.
 - **Extended camera distance** raises the zoom limit to 4.0.
 - **Faster camera zoom** moves the camera 50% farther per mouse wheel notch.
 - **Grass density and distance** let you add more grass and see it farther away.
 - **Quiet while fishing** fades out music and ambience and raises effects to 100%. Your usual mix comes back after you stop.
 - **Quest item sparkles** highlights eligible objects when Outline Mode is off.
-- **Questing** accepts and turns in quests for you. Quests with multiple reward choices wait for you to turn them in. The addon can suggest the reward that sells for the most. Hold **Shift** to handle quests manually.
+- **Questing** accepts and turns in quests for you. Quests with multiple reward choices wait for you to turn them in. PvP quests and battleground mark turn-ins stay manual. Minn Tinkers can select the highest vendor-value reward in the Blizzard quest window. In Dialogue UI, use **Mark Highest Sell Price**. Hold **Shift** to handle quests manually.
 - **Gossip** picks the only dialogue option when the NPC has no quests listed.
 - **Junk selling** sells grey items when you open a vendor. Hold **Shift** to skip it.
 - **Group** can handle invites, invite suggestions, summons, and regular dungeon rezzes. Battle rezzes stay manual.

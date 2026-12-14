@@ -50,7 +50,8 @@ local function Attach(editBox)
         Capture(self, state, userInput)
     end)
     hooksecurefunc(editBox, "AddHistoryLine", function(_, text)
-        if not canaccessvalue(text) or type(text) ~= "string" or text == "" then return end
+        if not MinnTinkersWoWFDB.chat.arrowHistory or not canaccessvalue(text)
+            or type(text) ~= "string" or text == "" or not CanRestoreText(text) then return end
         local history = state.history
         if history[#history] ~= text then
             if #history == 32 then table.remove(history, 1) end

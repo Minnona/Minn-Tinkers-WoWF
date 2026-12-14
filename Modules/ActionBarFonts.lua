@@ -41,14 +41,13 @@ local function ApplyButton(button, key)
                     originalFonts[text] = original
                 end
             end
-            if original and (increase > 0 or original.modified) then
+            if original then
                 local size = original.size + increase
                 local font, currentSize, flags = text:GetFont()
                 if issecretvalue(font) or issecretvalue(currentSize) or issecretvalue(flags)
                     or font ~= original.font or currentSize ~= size or flags ~= original.flags then
                     text:SetFont(original.font, size, original.flags)
                 end
-                original.modified = increase > 0
                 if original.height then
                     local currentHeight = text:GetHeight()
                     if not issecretvalue(currentHeight) then
@@ -56,8 +55,11 @@ local function ApplyButton(button, key)
                         if currentHeight ~= height then text:SetHeight(height) end
                     end
                 end
-                if increase == 0 and option.region == "HotKey" and button.UpdateHotkeys then
-                    button:UpdateHotkeys(button.buttonType)
+                if increase == 0 then
+                    originalFonts[text] = nil
+                    if option.region == "HotKey" and button.UpdateHotkeys then
+                        button:UpdateHotkeys(button.buttonType)
+                    end
                 end
             end
         end

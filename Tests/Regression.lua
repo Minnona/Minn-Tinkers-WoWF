@@ -1,4 +1,12 @@
 local root = assert(arg[1], "Pass the addon directory")
+local addonFiles = {}
+for line in io.lines(root .. "/Minn Tinkers WoWF.toc") do
+    local entry = line:gsub("^\239\187\191", ""):match("^%s*(.-)%s*$")
+    if entry ~= "" and entry:sub(1, 1) ~= "#" then
+        addonFiles[#addonFiles + 1] = entry:gsub("\\", "/")
+    end
+end
+
 local function MockValueAccess(env, accessible)
     env.canaccessvalue = function(...)
         assert(select("#", ...) == 1, "Use canaccessallvalues to check multiple values")
@@ -252,7 +260,7 @@ local function fixture(saved, characterSaved)
         for _, f in ipairs(frames) do if f.events[event] then listeners[#listeners + 1] = f end end
         for _, f in ipairs(listeners) do f.scripts.OnEvent(f, event, ...) end
     end
-    for _, file in ipairs({"Core.lua", "Modules/FastLoot.lua", "Modules/ActionBarFonts.lua", "Modules/BarVisibility.lua", "Modules/LockedBagSlots.lua", "Modules/CameraDistance.lua", "Modules/WorldGraphics.lua", "Modules/FishingSound.lua", "Modules/Questing.lua", "Modules/GroupRequests.lua", "Modules/SuggestedInvites.lua", "Modules/GossipSkip.lua", "Modules/AutoSellJunk.lua", "Modules/CombatIndicator.lua", "Modules/ChatURLs.lua", "Modules/ChatInput.lua", "Modules/ChatTools.lua", "Modules/ChatHistory.lua", "Modules/ChatShadow.lua", "Modules/RangeIndicator.lua", "Modules/PetHappinessBar.lua", "Modules/BuffReminder.lua", "UI/HunterOptions.lua", "UI/Options.lua"}) do
+    for _, file in ipairs(addonFiles) do
         local chunk = assert(loadfile(root .. "/" .. file))
         setfenv(chunk, env)("Minn Tinkers WoWF", addon)
     end
@@ -296,6 +304,13 @@ assert(#f.requests == 3 and #f.native == 1)
 f.addon.SetFastAutoloot(true); f.emit("LOOT_READY", true)
 assert(#f.requests == 4)
 f.emit("LOOT_CLOSED")
+
+-- The first usable slots can appear at LOOT_OPENED.
+f = fixture(); f.login()
+f.emit("LOOT_READY", true)
+assert(#f.requests == 0)
+f.slots({item()}); f.emit("LOOT_OPENED", true); f.emit("LOOT_READY", true)
+assert(#f.requests == 1 and #f.native == 0)
 
 f = fixture(); f.login(); f.slots({item()})
 f.emit("LOOT_READY", false); f.emit("LOOT_OPENED", false, true)
@@ -556,8 +571,10 @@ local function questFixture(saved)
     local f = fixture(saved)
     local env = f.env
     local state = { id = 10, available = {}, active = {}, repeatable = {}, logs = {}, choices = {},
-        shift = false, accepted = 0, completed = 0, rewarded = 0, selected = 0 }
+        tags = {}, required = {}, shift = false, accepted = 0, completed = 0, rewarded = 0, selected = 0 }
+    MockValueAccess(env, function(value) return state.secret == nil or not rawequal(value, state.secret) end)
     env.Enum.QuestFrequency = { Daily = 1, Weekly = 2 }
+    env.Enum.QuestTag = { PvP = 41 }
     env.QuestFrame = env.CreateFrame("Frame")
     env.QuestFrame:Show()
     env.IsShiftKeyDown = function() return state.shift end
@@ -566,6 +583,7 @@ local function questFixture(saved)
         IsRepeatableQuest = function(id) return state.repeatable[id] or false end,
         GetLogIndexForQuestID = function(id) return state.logs[id] and id end,
         GetInfo = function(id) return state.logs[id] end,
+        GetQuestTagInfo = function(id) return state.tags[id] end,
     }
     env.C_GossipInfo = {
         GetAvailableQuests = function() return state.available end,
@@ -589,7 +607,11 @@ local function questFixture(saved)
     env.GetNumQuestChoices = function() return #state.choices end
     env.GetNumQuestRewards = function() return state.fixedRewards or 0 end
     env.GetQuestItemInfo = function(_, index) return "Reward", 1, state.choices[index].quantity end
-    env.GetQuestItemLink = function(_, index) return state.choices[index].link end
+    env.GetNumQuestItems = function() return #state.required end
+    env.GetQuestItemLink = function(kind, index)
+        if kind == "required" then return state.required[index] end
+        return state.choices[index].link
+    end
     env.C_Item = { GetItemInfo = function(link)
         for _, choice in ipairs(state.choices) do
             if choice.link == link then return "Reward", link, 1, 1, 1, "", "", 1, "", 1, choice.price end
@@ -637,6 +659,108 @@ quest.id = 14; f.emit("QUEST_PROGRESS"); assert(quest.completed == 1)
 quest.completable = false; f.emit("QUEST_PROGRESS"); assert(quest.completed == 1)
 quest.active = {}; quest.available = {{questID = 11, repeatable = true}, {questID = 16, repeatable = false}}
 f.emit("QUEST_GREETING"); assert(quest.selected == 16)
+
+-- Native quest lists and direct quest pages leave battleground quests manual for both factions.
+do
+    local test, state, setChoices = questFixture()
+    test.login()
+    test.addon.Questing.SetOption("vendorReward", true)
+    state.tags[60000] = {tagID = test.env.Enum.QuestTag.PvP}
+    state.tags[60001] = {tagID = 1}
+    state.logs[60000] = {frequency = test.env.Enum.QuestFrequency.Daily}
+    state.repeatable[60000] = true
+    setChoices({{link = "item:a", quantity = 1, price = 20}, {link = "item:b", quantity = 1, price = 40}})
+
+    for _, id in ipairs({8371, 8367, 8430, 8403, 98887, 98895, 98917, 60000}) do
+        state.id = id
+        state.active = {{questID = id, isComplete = true}, {questID = 60001, isComplete = true}}
+        state.available = {{questID = id}, {questID = 60001}}
+        for _, event in ipairs({"GOSSIP_SHOW", "QUEST_GREETING"}) do
+            state.selected = 0
+            test.emit(event)
+            assert(state.selected == 60001, "Skip the PvP hand-in, then open the next eligible quest")
+        end
+        state.active = {}
+        for _, event in ipairs({"GOSSIP_SHOW", "QUEST_GREETING"}) do
+            state.selected = 0
+            test.emit(event)
+            assert(state.selected == 60001, "Skip the PvP offer, then open the next eligible quest")
+        end
+        test.emit("QUEST_DETAIL")
+        test.emit("QUEST_PROGRESS")
+        test.emit("QUEST_COMPLETE")
+        test.emit("QUEST_ITEM_UPDATE")
+        assert(state.accepted == 0 and state.completed == 0 and state.rewarded == 0)
+        assert(test.env.QuestInfoFrame.itemChoice == 0, "Leave PvP reward selection manual")
+    end
+    state.active, state.available = {{questID = state.id, isComplete = true}}, {{questID = state.id}}
+    state.selected = 0
+    test.emit("GOSSIP_SHOW")
+    assert(state.selected == 0, "Leave a PvP-only quest list on screen")
+end
+print("PASS: both factions' battleground quests and PvP-tagged quests stay manual without blocking other quests")
+
+-- An unlisted quest can still cost marks. Keep the protection through the reward page.
+do
+    for _, itemID in ipairs({19322, 20558, 20559, 20560, 274895}) do
+        local test, state = questFixture()
+        test.login()
+        state.required = {"item:12345", "|Hitem:" .. itemID .. ":0|h[Mark of Honor]|h"}
+        test.emit("QUEST_PROGRESS")
+        state.required = {}
+        test.emit("QUEST_COMPLETE")
+        assert(state.completed == 0 and state.rewarded == 0, "Protected item " .. itemID)
+    end
+
+    local test, state, setChoices = questFixture()
+    test.login()
+    state.secret = {}
+    for _, requirements in ipairs({{false}, {state.secret}, {"uncached"}}) do
+        state.id = state.id + 1
+        state.required = requirements
+        test.emit("QUEST_COMPLETE")
+        assert(state.rewarded == 0, "Unreadable requirements stay manual")
+    end
+    state.id = state.id + 1
+    test.env.GetNumQuestItems = function() return state.secret end
+    test.emit("QUEST_COMPLETE")
+    assert(state.rewarded == 0, "Unreadable item counts stay manual")
+
+    test, state, setChoices = questFixture()
+    test.login()
+    test.addon.Questing.SetOption("autoTurnIn", false)
+    test.addon.Questing.SetOption("vendorReward", true)
+    state.required = {"item:274895"}
+    test.emit("QUEST_PROGRESS")
+    state.required = {}
+    setChoices({{link = "item:a", quantity = 1, price = 20}})
+    test.emit("QUEST_COMPLETE")
+    assert(test.env.QuestInfoFrame.itemChoice == 0, "Vendor selection alone must also respect the mark guard")
+    test.env.QuestFrame:Hide()
+    test.emit("QUEST_FINISHED")
+    test.flush(0)
+    test.env.QuestFrame:Show()
+    test.addon.Questing.SetOption("autoTurnIn", true)
+    state.required = {"item:12345"}
+    test.emit("QUEST_PROGRESS")
+    test.emit("QUEST_COMPLETE")
+    assert(state.completed == 1 and state.rewarded == 1, "Regular item hand-ins still work in a new conversation")
+end
+print("PASS: mark costs and unreadable requirements prevent automatic progress, reward claims, and reward selection")
+
+do
+    local test, state = questFixture({questing = {autoAccept = false, autoTurnIn = false, vendorReward = false}})
+    test.login()
+    local reads = 0
+    test.env.GetNumQuestItems = function() reads = reads + 1; return #state.required end
+    test.env.C_GossipInfo.GetAvailableQuests = function() reads = reads + 1; return {} end
+    test.env.C_GossipInfo.GetActiveQuests = function() reads = reads + 1; return {} end
+    test.emit("GOSSIP_SHOW"); test.emit("QUEST_PROGRESS"); test.emit("QUEST_COMPLETE")
+    assert(reads == 0 and state.completed == 0 and state.rewarded == 0)
+    test.addon.Questing.SetOption("autoTurnIn", true)
+    test.emit("QUEST_PROGRESS"); test.emit("QUEST_COMPLETE")
+    assert(reads == 2 and state.completed == 1 and state.rewarded == 1)
+end
 
 -- Opening with Shift latches manual behavior through this conversation.
 f, quest = questFixture(); f.login(); quest.shift = true
@@ -795,10 +919,18 @@ do
         assert(state.dialogueReward == (count < 2 and count or nil))
         assert(state.rewarded == 0, "Do not call the hidden Blizzard reward handler")
     end
-    for _, block in ipairs({"closed", "shift", "changed", "wrong page", "disabled", "repeatable", "paid", "setting"}) do
+    for _, block in ipairs({"closed", "shift", "changed", "wrong page", "disabled", "repeatable", "paid", "setting",
+        "PvP", "mark", "late mark"}) do
         local test, state, _, dialogue = dialogueFixture()
+        if block == "PvP" then state.id = 98895 end
         dialogue.questID, dialogue.handler = state.id, "HandleQuestComplete"
         dialogue:Show()
+        if block == "mark" then
+            state.required = {"item:274895"}
+            test.emit("QUEST_PROGRESS")
+            assert(state.completed == 0)
+            state.required = {}
+        end
         if block == "repeatable" then state.repeatable[state.id] = true end
         if block == "paid" then
             state.moneyCost = true
@@ -816,6 +948,7 @@ do
         if block == "wrong page" then dialogue.handler = "HandleQuestProgress" end
         if block == "disabled" then state.disabled = true end
         if block == "setting" then test.addon.Questing.SetOption("autoTurnIn", false) end
+        if block == "late mark" then state.required = {"item:20560"} end
         test.flush(0)
         assert(state.dialogueReward == nil and state.rewarded == 0, block)
     end
@@ -922,7 +1055,20 @@ lateSecret.Count.SetFont = function() error("Secret baseline must be skipped") e
 f.addon.ActionBarFonts.SetIncrease("itemCount", 3)
 f.env.ActionBarButtonEventsFrame:RegisterFrame(lateSecret)
 assert(select(2, lateSecret.HotKey:GetFont()) == 14)
-print("PASS: count/macro geometry untouched, secret keybind heights skipped, secret font baselines skipped")
+do
+    local test = fixture(); test.login()
+    local keybind = test.buttons[1].HotKey
+    test.addon.ActionBarFonts.SetIncrease("keybinds", 5)
+    test.addon.ActionBarFonts.SetIncrease("keybinds", 0)
+    keybind:SetFont("Skin.ttf", 14, "OUTLINE")
+    test.addon.ActionBarFonts.SetIncrease("keybinds", 5)
+    local font, size = keybind:GetFont()
+    assert(font == "Skin.ttf" and size == 19)
+    test.addon.ActionBarFonts.SetIncrease("keybinds", 0)
+    local restoredFont, restoredSize = keybind:GetFont()
+    assert(restoredFont == "Skin.ttf" and restoredSize == 14)
+end
+print("PASS: count/macro geometry untouched, secret font/size values skipped, and the current skin becomes the baseline after reset")
 
 
 -- Persistent glow follows combat events, supports live changes, and restores preferences.
@@ -1024,7 +1170,21 @@ f, gossip = gossipFixture({skipSingleGossip = false}); f.emit("GOSSIP_SHOW"); as
 f.env.SlashCmdList.MINNTINKERSWOWF(); assert(not f.env.MinnTinkersWoWFGossipSkip:GetChecked())
 f.addon.GossipSkip.SetEnabled(true); f.emit("GOSSIP_SHOW"); assert(#gossip.selected == 1)
 reload, gossip = gossipFixture(f.env.MinnTinkersWoWFDB); reload.emit("GOSSIP_SHOW"); assert(#gossip.selected == 1)
-print("PASS: sole gossip option, quest/multiple/locked exclusions, Shift bypass, repeat-loop guard, native confirmations and saved toggle")
+do
+    local test, state = gossipFixture()
+    state.options[1].status = 1
+    test.emit("GOSSIP_SHOW")
+    state.options[1].status = 0
+    test.emit("GOSSIP_OPTIONS_REFRESHED"); test.emit("GOSSIP_OPTIONS_REFRESHED")
+    assert(#state.selected == 0 and #test.timers == 1)
+    test.flush(0)
+    assert(#state.selected == 1)
+    test.emit("GOSSIP_OPTIONS_REFRESHED"); test.emit("GOSSIP_CLOSED")
+    test.flush(0)
+    test.emit("GOSSIP_OPTIONS_REFRESHED"); test.flush(0)
+    assert(#state.selected == 1)
+end
+print("PASS: sole gossip option, including refreshed options, quest/multiple/locked exclusions, Shift bypass, repeat-loop guard, native confirmations and saved toggle")
 
 
 -- Sell from carried bags after the merchant opens; filter quality/locks/value strictly.
@@ -1560,7 +1720,11 @@ do
     input:SetText("fIrE bAlL"); input:SetFocus(); input.scripts.OnEnterPressed(input)
     assert(range.GetSettings().spellID == 133 and input:GetText() == "Fireball" and not input.focus)
     assert(slot.icon.texture == 102 and state.watches[133])
-    input:SetText("Frostbolt"); env.MinnTinkersWoWFRangeSelectSpell.scripts.OnClick()
+    input:SetFocus(); input:SetText("Frostbolt")
+    test.emit("SPELLS_CHANGED")
+    range.SetOpacity(90)
+    assert(input:GetText() == "Frostbolt" and input.focus)
+    env.MinnTinkersWoWFRangeSelectSpell.scripts.OnClick()
     local menu = state.menus[#state.menus]
     assert(#menu.buttons == 2 and menu.scroll == 240 and range.GetSettings().spellID == 133)
     assert(menu.buttons[2].label == "Frostbolt (Rank 2)")
@@ -2195,9 +2359,22 @@ do
     assert(targetBox.SendMessage == commandSend)
     targetBox:SetText("/target Black Ooze", true)
     targetBox.scripts.OnEnterPressed(targetBox)
-    assert(executed == 1 and target.env.MinnTinkersWoWFCharDB.chatHistory[1] == "/target Black Ooze")
+    assert(executed == 1 and targetBox.history[1] == "/target Black Ooze")
+    assert(#target.env.MinnTinkersWoWFCharDB.chatHistory == 0, "Protected commands must stay out of saved history")
     targetBox.scripts.OnEscapePressed(targetBox); targetState.open("")
     assert(targetBox:GetText() == "", "Executed commands must not become cancelled drafts")
+
+    local saved = {chatHistory = {"previous message", "/cast Hearthstone"}}
+    local historyTest, historyState = chatFixture({chat = {arrowHistory = false}}, saved)
+    historyTest.login()
+    local historyBox = historyState.box
+    historyBox:AddHistoryLine("while recall is disabled")
+    local history = historyTest.env.MinnTinkersWoWFCharDB.chatHistory
+    assert(#history == 2 and history[1] == "previous message" and history[2] == "/cast Hearthstone")
+    historyTest.addon.ChatInput.SetOption("arrowHistory", true)
+    historyBox:AddHistoryLine("while recall is enabled")
+    historyBox:AddHistoryLine("/target Black Ooze")
+    assert(#history == 3 and history[3] == "while recall is enabled")
 end
 print("PASS: chat draft Escape/reopen, autocomplete, whisper/channel routing, explicit commands, empty/sent/disabled/secret drafts, native arrow mode restoration, late windows and no polling")
 
@@ -2224,7 +2401,14 @@ do
     assert(marker.textures[2].colorTexture[1] == 0.4 and marker.textures[2].colorTexture[2] == 0.6
         and marker.textures[2].colorTexture[3] == 0.8 and state.colorQueries == 1)
     assert(copy.width == 26 and copy.height == 26 and copy.point[2] == chat.buttonFrame and copy.point[3] == "BOTTOM" and copy.point[4] == 0 and copy.point[5] == -4)
-    chat:AddMessage("at bottom"); assert(not marker:IsShown() and state.reads == 0)
+    local scrollReads = 0
+    local atBottom = chat.AtBottom
+    function chat:AtBottom()
+        scrollReads = scrollReads + 1
+        return atBottom(self)
+    end
+    chat:AddMessage("at bottom")
+    assert(not marker:IsShown() and state.reads == 0 and scrollReads == 1)
     chat:SetScrollOffset(3); assert(not marker:IsShown())
     chat:AddMessage("|cff00ff00|Hplayer:Name|h[Name]|h|r: hello |Ticon:12|t https://example.com")
     assert(marker:IsShown() and state.reads == 0, "Unread tracking must never scan chat history")
@@ -3132,6 +3316,116 @@ do
 end
 print("PASS: locked bag slots apply on reload, reverting either option state clears the prompt, and stock layout stays intact")
 
+-- Stock roll badges use live choices for the uniquely matched drop.
+do
+    local test = fixture()
+    local env = test.env
+    local secret = {}
+    MockValueAccess(env, function(value) return value ~= secret end)
+    env.Enum.EncounterLootDropRollState = {
+        NeedMainSpec = 0, NeedOffSpec = 1, Transmog = 2, Greed = 3, NoRoll = 4, Pass = 5,
+    }
+    local now, active, listings, singleReads = 110, {}, 0, 0
+    local rolls, drops = {}, {}
+    env.C_Loot = {GetLootRollDuration = function() return 60000 end}
+    env.GetActiveLootRollIDs = function() return active end
+    env.GetLootRollItemLink = function(id) return rolls[id].link end
+    env.GetLootRollTimeLeft = function(id) return 60000 - (now - rolls[id].started) * 1000 end
+    env.C_LootHistory = {
+        GetLootHistoryTime = function() return now end,
+        GetAllEncounterInfos = function()
+            listings = listings + 1
+            return {{encounterID = 70}}
+        end,
+        GetSortedDropsForEncounter = function(id)
+            assert(id == 70)
+            return drops
+        end,
+        GetSortedInfoForDrop = function(id, key)
+            assert(id == 70)
+            singleReads = singleReads + 1
+            return drops[key]
+        end,
+    }
+    local function frame(index)
+        local roll = env.CreateFrame("Frame", "GroupLootFrame" .. index)
+        roll.IsVisible = roll.IsShown
+        roll.LootButtonContainer = {}
+        for _, key in ipairs({"NeedButton", "GreedButton", "PassButton"}) do
+            roll.LootButtonContainer[key] = env.CreateFrame("Button")
+        end
+        return roll
+    end
+    local function label(roll, key)
+        local text = roll.LootButtonContainer[key].fontStrings
+        return text and text[1] and text[1]:GetText() or ""
+    end
+    local first, second = frame(1), frame(2)
+    local sword = "|cffa335ee|Hitem:101:0|h[Sword]|h|r"
+    local shield = "|cffa335ee|Hitem:102:0|h[Shield]|h|r"
+    rolls[10], rolls[11] = {link = sword, started = 100}, {link = shield, started = 102}
+    drops[1] = {lootListKey = 1, itemHyperlink = sword, startTime = 100,
+        rollInfos = {{state = 0}, {state = 1}, {state = 3}, {state = 4}}}
+    drops[2] = {lootListKey = 2, itemHyperlink = shield, startTime = 102, rollInfos = {{state = 5}}}
+    first.rollID, second.rollID = 10, 11
+    active = {10, 11}
+    test.login(); test.addon.ToggleOptions()
+    first:Show(); second:Show()
+    local check = env.MinnTinkersWoWFLootRollCounts
+    assert(check.enabled and not check:GetChecked() and listings == 0)
+    check:SetChecked(true); check.scripts.OnClick(check)
+    assert(label(first, "NeedButton") == "2" and label(first, "GreedButton") == "1"
+        and label(first, "PassButton") == "" and label(second, "PassButton") == "1")
+
+    local scans = listings
+    drops[1].rollInfos[4].state = 5
+    test.emit("LOOT_HISTORY_UPDATE_DROP", 70, 1)
+    assert(label(first, "PassButton") == "1" and label(second, "PassButton") == "1")
+    assert(listings == scans and singleReads == 1 and #test.timers == 0, "One drop update must not scan or poll")
+    drops[1].rollInfos[4].state = secret
+    test.emit("LOOT_HISTORY_UPDATE_DROP", 70, 1)
+    assert(label(first, "NeedButton") == "" and label(second, "PassButton") == "1")
+    drops[1].rollInfos[4].state = 5
+
+    -- An identical queued roll can make the visible roll ambiguous.
+    rolls[12] = {link = sword, started = 101}
+    active = {10, 11, 12}
+    drops[3] = {lootListKey = 3, itemHyperlink = sword, startTime = 101, rollInfos = {{state = 3}}}
+    test.emit("LOOT_HISTORY_UPDATE_DROP", 70, 3)
+    assert(label(first, "NeedButton") == "" and label(second, "PassButton") == "1")
+    -- If start times distinguish the copies, the same item link can be counted separately.
+    now, rolls[12].started, drops[3].startTime = 112, 111, 111
+    active = {10, 12}
+    second:Hide()
+    second.rollID = 12
+    second:Show()
+    assert(label(first, "NeedButton") == "2" and label(second, "NeedButton") == ""
+        and label(second, "GreedButton") == "1")
+    drops[3].allPassed = true
+    test.emit("LOOT_HISTORY_UPDATE_DROP", 70, 3)
+    assert(label(second, "GreedButton") == "" and label(first, "NeedButton") == "2")
+
+    scans = listings
+    test.emit("LOOT_HISTORY_UPDATE_ENCOUNTER", 70); test.emit("LOOT_HISTORY_UPDATE_ENCOUNTER", 70)
+    assert(listings == scans and #test.timers == 1)
+    test.flush(0)
+    assert(listings == scans + 1, "A burst of encounter updates should rebuild once")
+    first:Hide()
+    test.emit("LOOT_HISTORY_UPDATE_ENCOUNTER", 70)
+    scans = listings
+    second:Hide()
+    assert(test.timers[2].cancelled)
+    test.flush(0)
+    assert(listings == scans, "Closing the last roll must cancel pending work")
+    scans, singleReads = listings, 0
+    test.emit("LOOT_HISTORY_UPDATE_DROP", 70, 1)
+    assert(label(first, "NeedButton") == "" and listings == scans and singleReads == 0)
+    first:Show()
+    check:SetChecked(false); check.scripts.OnClick(check)
+    assert(label(first, "NeedButton") == "" and #test.timers == 2)
+end
+print("PASS: live loot roll badges, matching identical drops, secret choices, and batched encounter updates")
+
 -- Consistent rows and category gaps must fit the existing minimum window height.
 do
     local test = fixture(); test.login(); test.addon.ToggleOptions()
@@ -3146,6 +3440,8 @@ do
     end
     local universal, ui, chat = unpack(window.Inset.children)
     gap(universal, "Game options", env.MinnTinkersWoWFFastAutoloot)
+    local lootRolls = env.MinnTinkersWoWFLootRollCounts
+    assert(y(lootRolls) == y(env.MinnTinkersWoWFFastAutoloot) and lootRolls.point[2] == universal)
     gap(universal, "Questing", env.MinnTinkersWoWFQuietFishing)
     local sparkles = env.MinnTinkersWoWFQuestSparkles
     assert(y(sparkles) == y(env.MinnTinkersWoWFQuietFishing) and sparkles.point[2] == universal and sparkles.point[3] == "TOP")

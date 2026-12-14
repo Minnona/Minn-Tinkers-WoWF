@@ -5,7 +5,49 @@ local events = CreateFrame("Frame")
 local session, manual, rewardQuest, rewardTimer, selectingReward
 local dialogueTimer
 local initialized
-local questInfo = {}
+local questInfo, blockedHandIns = {}, {}
+
+-- Forever battleground quest IDs from QuestieDB's zone, questgiver and objective data.
+local pvpQuests = {}
+for _, id in ipairs({
+    -- Alterac Valley
+    5892, 5893, 6741, 6781, 6801, 6825, 6826, 6827, 6846, 6847, 6848, 6861,
+    6862, 6881, 6901, 6941, 6942, 6943, 6982, 6985, 7001, 7002, 7026, 7027,
+    7081, 7082, 7101, 7102, 7121, 7122, 7123, 7124, 7141, 7142, 7161, 7162,
+    7163, 7164, 7165, 7166, 7167, 7168, 7169, 7170, 7171, 7172, 7181, 7202,
+    7221, 7222, 7223, 7224, 7241, 7261, 7281, 7282, 7301, 7302, 7361, 7362,
+    7363, 7364, 7365, 7366, 7367, 7368, 7381, 7382, 7385, 7386, 7401, 7402,
+    7421, 7422, 7423, 7424, 7425, 7426, 7427, 7428, 8271, 8272, 8369, 8371,
+    8375, 8383, 8385, 8387, 8388,
+    -- Arathi Basin
+    8080, 8081, 8105, 8114, 8115, 8120, 8121, 8122, 8123, 8124, 8154, 8155,
+    8156, 8157, 8158, 8159, 8160, 8161, 8162, 8163, 8164, 8165, 8166, 8167,
+    8168, 8169, 8170, 8171, 8260, 8261, 8262, 8263, 8264, 8265, 8297, 8298,
+    8299, 8300, 8370, 8374, 8384, 8390, 8391, 8392, 8393, 8394, 8395, 8396,
+    8397, 8398, 8436, 8437, 8438, 8439, 8440, 8441, 8442, 8443, 8565, 8566,
+    96915, 96916,
+    -- Darkspear Islands
+    96917, 98887, 98888, 98889, 98890, 98891, 98892, 98893, 98894, 98895, 98896, 98897,
+    98898, 98899, 98900, 98901, 98902, 98903, 98904, 98905, 98906, 98907, 98908, 98910,
+    98911, 98912, 98913, 98914, 98915, 98916, 98917, 98918, 98919,
+    -- Warsong Gulch
+    7788, 7789, 7863, 7864, 7865, 7866, 7867, 7868, 7871, 7872, 7873, 7874,
+    7875, 7876, 7886, 7887, 7888, 7921, 7922, 7923, 7924, 7925, 8266, 8267,
+    8268, 8269, 8289, 8290, 8291, 8292, 8293, 8294, 8295, 8296, 8367, 8368,
+    8372, 8386, 8389, 8399, 8400, 8401, 8402, 8403, 8404, 8405, 8406, 8407,
+    8408, 8426, 8427, 8428, 8429, 8430, 8431, 8432, 8433, 8434, 8435, 8567,
+    8568, 8569, 8570, 96913, 96914,
+}) do
+    pvpQuests[id] = true
+end
+
+local battlegroundMarks = {
+    [19322] = true,  -- Legacy Warsong Gulch
+    [20558] = true,  -- Warsong Gulch
+    [20559] = true,  -- Arathi Basin
+    [20560] = true,  -- Alterac Valley
+    [274895] = true, -- Darkspear Islands
+}
 
 local function CancelLookup()
     events:UnregisterEvent("GET_ITEM_INFO_RECEIVED")
@@ -29,7 +71,7 @@ local function EndSessionIfClosed()
         if (QuestFrame and QuestFrame:IsShown()) or (GossipFrame and GossipFrame:IsShown()) then return end
         CancelReward()
         session, manual = nil, nil
-        questInfo = {}
+        questInfo, blockedHandIns = {}, {}
     end)
 end
 
@@ -49,8 +91,21 @@ local function BeginSession()
     return not Bypassed()
 end
 
+local function IsQuestID(id)
+    return canaccessvalue(id) and type(id) == "number" and id > 0
+end
+
+local function IsCurrentQuest(id)
+    local currentID = GetQuestID()
+    return canaccessvalue(currentID) and currentID == id
+end
+
 local function Eligible(id, info)
-    if not id or id <= 0 then return false end
+    if not IsQuestID(id) or pvpQuests[id] then return false end
+    local tag = C_QuestLog.GetQuestTagInfo(id)
+    if not canaccessvalue(tag) or (tag and (not canaccessvalue(tag.tagID) or tag.tagID == Enum.QuestTag.PvP)) then
+        return false
+    end
     info = info or questInfo[id]
     local repeatable = info and info.repeatable
     if repeatable == nil then repeatable = C_QuestLog.IsRepeatableQuest(id) end
@@ -62,7 +117,29 @@ local function Eligible(id, info)
         frequency = logInfo and logInfo.frequency
     end
     return frequency == Enum.QuestFrequency.Daily or frequency == Enum.QuestFrequency.Weekly
-        or (id == GetQuestID() and ((QuestIsDaily and QuestIsDaily()) or (QuestIsWeekly and QuestIsWeekly()))) or false
+        or (IsCurrentQuest(id) and ((QuestIsDaily and QuestIsDaily()) or (QuestIsWeekly and QuestIsWeekly()))) or false
+end
+
+local function CanReadNonMarkRequirements()
+    local count = GetNumQuestItems()
+    if not canaccessvalue(count) or type(count) ~= "number" or count < 0 then return false end
+    for index = 1, count do
+        local link = GetQuestItemLink("required", index)
+        if not canaccessvalue(link) or type(link) ~= "string" then return false end
+        local itemID = tonumber(link:match("item:(%d+)"))
+        if not itemID or battlegroundMarks[itemID] then return false end
+    end
+    return true
+end
+
+local function CanTurnIn(id)
+    if not IsQuestID(id) or pvpQuests[id] or blockedHandIns[id] then return false end
+    if not CanReadNonMarkRequirements() then
+        -- The reward page may no longer list the items required on the progress page.
+        blockedHandIns[id] = true
+        return false
+    end
+    return Eligible(id)
 end
 
 local function UsingDialogueUI()
@@ -73,7 +150,7 @@ local function QueueDialogueTurnIn(id)
     -- Dialogue UI may build its reward page after our QUEST_COMPLETE handler.
     dialogueTimer = C_Timer.NewTimer(0, function()
         dialogueTimer = nil
-        if Bypassed() or GetQuestID() ~= id or not UsingDialogueUI() then return end
+        if Bypassed() or not IsCurrentQuest(id) or not UsingDialogueUI() or not CanTurnIn(id) then return end
 
         local dialogue = DUIQuestFrame
         if not dialogue:IsShown() or dialogue.questID ~= id or dialogue.handler ~= "HandleQuestComplete" then return end
@@ -100,8 +177,8 @@ local function SelectReward(index)
 end
 
 local function FinishReward()
-    if not rewardQuest or Bypassed() or GetQuestID() ~= rewardQuest
-        or not (QuestFrame and QuestFrame:IsShown()) then
+    if not rewardQuest or Bypassed() or not IsCurrentQuest(rewardQuest)
+        or not (QuestFrame and QuestFrame:IsShown()) or not CanTurnIn(rewardQuest) then
         CancelReward()
         return
     end
@@ -154,7 +231,8 @@ function module.Initialize()
     if not (C_GossipInfo and C_QuestLog and C_QuestLog.IsRepeatableQuest and C_Item
         and C_GossipInfo.GetAvailableQuests and C_GossipInfo.GetActiveQuests
         and C_GossipInfo.SelectAvailableQuest and C_GossipInfo.SelectActiveQuest
-        and C_QuestLog.GetLogIndexForQuestID and C_QuestLog.GetInfo
+        and C_QuestLog.GetLogIndexForQuestID and C_QuestLog.GetInfo and C_QuestLog.GetQuestTagInfo
+        and Enum.QuestTag and Enum.QuestTag.PvP and GetNumQuestItems and GetQuestItemLink and canaccessvalue
         and C_Item.GetItemInfo and Enum.QuestFrequency and QuestInfoFrame and QuestInfoItem_OnClick
         and QuestInfo_ShowRewards and QuestRewardCompleteButton_OnClick
         and C_Timer and C_Timer.NewTimer) then return end
@@ -186,15 +264,19 @@ function module.Initialize()
             if rewardQuest then FinishReward() end
             return
         end
-        if not BeginSession() then return end
         local settings = MinnTinkersWoWFDB.questing
+        if not (settings.autoAccept or settings.autoTurnIn or settings.vendorReward) or not BeginSession() then return end
         if event == "GOSSIP_SHOW" then
             local available, active = C_GossipInfo.GetAvailableQuests(), C_GossipInfo.GetActiveQuests()
-            for _, info in ipairs(available) do questInfo[info.questID] = info end
-            for _, info in ipairs(active) do questInfo[info.questID] = info end
+            for _, info in ipairs(available) do
+                if IsQuestID(info.questID) then questInfo[info.questID] = info end
+            end
+            for _, info in ipairs(active) do
+                if IsQuestID(info.questID) then questInfo[info.questID] = info end
+            end
             if settings.autoTurnIn then
                 for _, info in ipairs(active) do
-                    if info.isComplete and Eligible(info.questID, info) then
+                    if info.isComplete and Eligible(info.questID, info) and not blockedHandIns[info.questID] then
                         C_GossipInfo.SelectActiveQuest(info.questID)
                         return
                     end
@@ -213,14 +295,17 @@ function module.Initialize()
                 for index = 1, GetNumActiveQuests() do
                     local _, complete = GetActiveTitle(index)
                     local id = GetActiveQuestID(index)
-                    if complete and Eligible(id) then SelectActiveQuest(index); return end
+                    if complete and Eligible(id) and not blockedHandIns[id] then
+                        SelectActiveQuest(index)
+                        return
+                    end
                 end
             end
             if settings.autoAccept then
                 for index = 1, GetNumAvailableQuests() do
                     local _, frequency, repeatable, _, id = GetAvailableQuestInfo(index)
                     local info = { frequency = frequency, repeatable = repeatable }
-                    if id then questInfo[id] = info end
+                    if IsQuestID(id) then questInfo[id] = info end
                     if Eligible(id, info) then SelectAvailableQuest(index); return end
                 end
             end
@@ -229,18 +314,16 @@ function module.Initialize()
             if settings.autoAccept and Eligible(GetQuestID()) and not (QuestGetAutoAccept and QuestGetAutoAccept()) then AcceptQuest() end
         elseif event == "QUEST_PROGRESS" then
             CancelReward()
-            if settings.autoTurnIn and Eligible(GetQuestID()) and IsQuestCompletable()
+            if CanTurnIn(GetQuestID()) and settings.autoTurnIn and IsQuestCompletable()
                 and (not UsingDialogueUI() or (GetQuestMoneyToGet and GetQuestMoneyToGet() == 0)) then CompleteQuest() end
         elseif event == "QUEST_COMPLETE" then
             CancelReward()
             local id = GetQuestID()
-            if (settings.autoTurnIn or settings.vendorReward) and Eligible(id) then
-                if UsingDialogueUI() then
-                    if settings.autoTurnIn then QueueDialogueTurnIn(id) end
-                else
-                    rewardQuest = id
-                    FinishReward()
-                end
+            if UsingDialogueUI() then
+                if settings.autoTurnIn and CanTurnIn(id) then QueueDialogueTurnIn(id) end
+            elseif (settings.autoTurnIn or settings.vendorReward) and IsQuestID(id) then
+                rewardQuest = id
+                FinishReward()
             end
         end
     end)

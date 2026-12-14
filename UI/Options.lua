@@ -245,8 +245,15 @@ local function CreateOptions()
         "Fast autoloot", "Skips the loot window and animation. Requires Auto Loot.",
         function() return MinnTinkersWoWFDB.fastAutoloot end, addon.SetFastAutoloot)
 
+    local lootRolls = addon.LootRollCounts
+    local checks = {
+        CreateCheck(pages[1], "MinnTinkersWoWFLootRollCounts", y, true,
+            "Show loot roll counts", "Shows how many players picked Need, Greed, or Pass.",
+            function() return MinnTinkersWoWFDB.showLootRollCounts end,
+            lootRolls.SetEnabled, lootRolls.IsAvailable),
+    }
+
     y = CreateSection(pages[1], y + rowHeight + sectionGap, "Game options")
-    local checks = {}
     local camera = addon.CameraDistance
     local distance = CreateCheck(pages[1], "MinnTinkersWoWFCameraDistance", y, false,
         "Extended camera distance", "Lets you zoom farther out, up to 4.0.",
@@ -284,7 +291,7 @@ local function CreateOptions()
     for index, option in ipairs({
         { key = "autoAccept", label = "Auto accept", tooltip = "Accepts quests for you. Skips turn-ins you can repeat anytime, like cloth donations." },
         { key = "autoTurnIn", label = "Auto turn in", tooltip = "Turns in finished quests when there's one reward option or none. Skips repeatable turn-ins like cloth donations." },
-        { key = "vendorReward", label = "Choose highest vendor-value reward", tooltip = "Suggests the reward that sells for the most. You can pick another before turning in the quest." },
+        { key = "vendorReward", label = "Choose highest vendor-value reward", tooltip = "Selects the highest vendor-value reward in the Blizzard quest window. In Dialogue UI, use Mark Highest Sell Price." },
     }) do
         local key = option.key
         checks[#checks + 1] = CreateCheck(pages[1], "MinnTinkersWoWFQuest_" .. key,
@@ -457,13 +464,17 @@ local function CreateOptions()
     lockedSlotsCheck:SetPoint("TOPLEFT", 372, -barY)
     checks[#checks + 1] = lockedSlotsCheck
 
-    local function RefreshRangeOptions()
+    local shownSpellName = ""
+    local function RefreshRangeOptions(resetInput)
         local available = range.IsAvailable()
         local info = range.GetSpellInfo()
         rangeEnabled:Refresh(); rangeUnlocked:Refresh(); rangeSize:Refresh(); rangeOpacity:Refresh(); rangeClassColor:Refresh()
         for _, control in ipairs({spellSlot, spellInput, selectSpell, clearSpell, resetRange}) do control:SetEnabled(available) end
         spellSlot.icon:SetTexture(info and info.iconID or "Interface\\Icons\\INV_Misc_QuestionMark")
-        spellInput:SetText(info and info.name or "")
+        if resetInput == true or spellInput:GetText() == shownSpellName then
+            shownSpellName = info and info.name or ""
+            if spellInput:GetText() ~= shownSpellName then spellInput:SetText(shownSpellName) end
+        end
         rangeStatus:SetTextColor(1, 1, 1)
         if not available then
             rangeStatus:SetText("Range checking is unavailable in this client.")
@@ -480,7 +491,7 @@ local function CreateOptions()
     local function SelectSpellID(id)
         local success, message = range.SelectSpell(id)
         if success then
-            RefreshRangeOptions()
+            RefreshRangeOptions(true)
         else
             rangeStatus:SetText(message)
             rangeStatus:SetTextColor(1, 0.35, 0.35)
@@ -510,7 +521,10 @@ local function CreateOptions()
     spellInput:SetScript("OnEnterPressed", SubmitSpell)
     spellInput:SetScript("OnEscapePressed", spellInput.ClearFocus)
     selectSpell:SetScript("OnClick", SubmitSpell)
-    clearSpell:SetScript("OnClick", range.ClearSpell)
+    clearSpell:SetScript("OnClick", function()
+        range.ClearSpell()
+        RefreshRangeOptions(true)
+    end)
     local function ReceiveSpell()
         local kind, _, _, id = GetCursorInfo()
         if not canaccessallvalues(kind, id) or kind ~= "spell" then

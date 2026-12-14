@@ -78,6 +78,7 @@ startup:SetScript("OnEvent", function(self, event, name)
     elseif event == "PLAYER_LOGIN" then
         self:UnregisterEvent(event)
         addon.SetFastAutoloot(MinnTinkersWoWFDB.fastAutoloot)
+        addon.LootRollCounts.Initialize()
         addon.ActionBarFonts.Initialize()
         addon.BarVisibility.Initialize()
         addon.LockedBagSlots.Initialize()

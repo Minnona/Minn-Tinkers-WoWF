@@ -66,11 +66,14 @@ function module.CopyChat(chat)
     copyInput:HighlightText()
 end
 
-local function RefreshUnread(chat, state)
-    local bottom = chat:AtBottom()
-    if not canaccessvalue(bottom) then state.unread = false; state.marker:Hide(); return end
-    if bottom then state.unread = false end
-    state.marker:SetShown(MinnTinkersWoWFDB.chat.unreadMarker and state.unread and not bottom)
+local function RefreshUnread(chat, state, newMessage)
+    if MinnTinkersWoWFDB.chat.unreadMarker and (state.unread or newMessage) then
+        local bottom = chat:AtBottom()
+        state.unread = canaccessvalue(bottom) and bottom == false
+    else
+        state.unread = false
+    end
+    state.marker:SetShown(state.unread)
 end
 
 local function Attach(chat)
@@ -125,9 +128,7 @@ local function Attach(chat)
     state.marker:Hide()
     hooksecurefunc(chat, "AddMessage", function()
         if not MinnTinkersWoWFDB.chat.unreadMarker then return end
-        local bottom = chat:AtBottom()
-        if canaccessvalue(bottom) and not bottom then state.unread = true end
-        RefreshUnread(chat, state)
+        RefreshUnread(chat, state, true)
     end)
     -- Keep secure scrolling methods intact; native refresh callbacks isolate addon code.
     chat:AddOnDisplayRefreshedCallback(function() RefreshUnread(chat, state) end)
@@ -144,7 +145,6 @@ function module.SetOption(key, value)
         if key == "copyChat" then
             state.copy:SetShown(value)
         elseif key == "unreadMarker" then
-            if not value then state.unread = false end
             RefreshUnread(chat, state)
         end
     end

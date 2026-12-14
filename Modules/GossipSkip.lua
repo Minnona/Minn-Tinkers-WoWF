@@ -96,6 +96,7 @@ function module.Initialize()
         end
     end
     events:RegisterEvent("GOSSIP_SHOW")
+    events:RegisterEvent("GOSSIP_OPTIONS_REFRESHED")
     events:RegisterEvent("GOSSIP_CLOSED")
     events:RegisterEvent("MODIFIER_STATE_CHANGED")
     events:SetScript("OnEvent", function(_, event)
@@ -104,6 +105,9 @@ function module.Initialize()
             active, manual = false, false
             dialogueReadyAt = nil
             attempted = {}
+            return
+        elseif event == "GOSSIP_OPTIONS_REFRESHED" then
+            ScheduleSelection()
             return
         elseif event == "MODIFIER_STATE_CHANGED" then
             if active and IsShiftKeyDown() then manual = true; CancelPending() end
