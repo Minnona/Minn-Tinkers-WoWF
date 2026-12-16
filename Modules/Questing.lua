@@ -25,9 +25,8 @@ for _, id in ipairs({
     8168, 8169, 8170, 8171, 8260, 8261, 8262, 8263, 8264, 8265, 8297, 8298,
     8299, 8300, 8370, 8374, 8384, 8390, 8391, 8392, 8393, 8394, 8395, 8396,
     8397, 8398, 8436, 8437, 8438, 8439, 8440, 8441, 8442, 8443, 8565, 8566,
-    96915, 96916,
     -- Darkspear Islands
-    96917, 98887, 98888, 98889, 98890, 98891, 98892, 98893, 98894, 98895, 98896, 98897,
+    98887, 98888, 98889, 98890, 98891, 98892, 98893, 98894, 98895, 98896, 98897,
     98898, 98899, 98900, 98901, 98902, 98903, 98904, 98905, 98906, 98907, 98908, 98910,
     98911, 98912, 98913, 98914, 98915, 98916, 98917, 98918, 98919,
     -- Warsong Gulch
@@ -36,7 +35,7 @@ for _, id in ipairs({
     8268, 8269, 8289, 8290, 8291, 8292, 8293, 8294, 8295, 8296, 8367, 8368,
     8372, 8386, 8389, 8399, 8400, 8401, 8402, 8403, 8404, 8405, 8406, 8407,
     8408, 8426, 8427, 8428, 8429, 8430, 8431, 8432, 8433, 8434, 8435, 8567,
-    8568, 8569, 8570, 96913, 96914,
+    8568, 8569, 8570,
 }) do
     pvpQuests[id] = true
 end
@@ -102,9 +101,12 @@ end
 
 local function Eligible(id, info)
     if not IsQuestID(id) or pvpQuests[id] then return false end
-    local tag = C_QuestLog.GetQuestTagInfo(id)
-    if not canaccessvalue(tag) or (tag and (not canaccessvalue(tag.tagID) or tag.tagID == Enum.QuestTag.PvP)) then
-        return false
+    local fieldOfHonor = id >= 96912 and id <= 96921  -- PvP Season Journey, weeks 1–10
+    if not fieldOfHonor then
+        local tag = C_QuestLog.GetQuestTagInfo(id)
+        if not canaccessvalue(tag) or (tag and (not canaccessvalue(tag.tagID) or tag.tagID == Enum.QuestTag.PvP)) then
+            return false
+        end
     end
     info = info or questInfo[id]
     local repeatable = info and info.repeatable
